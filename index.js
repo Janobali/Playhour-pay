@@ -52,15 +52,26 @@ async function checkout(req, env) {
 
 // ---- Webhook (Standard Webhooks imzosi) ----
 function b64ToBytes(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+async function hmacB64(keyBytes, msg) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg)));
+  let s = ''; for (const c of mac) s += String.fromCharCode(c);
+  return btoa(s);
+}
+function b64Bytes(s) { try { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; } catch (e) { return null; } }
 async function verifySig(env, raw, h) {
   const id = h.get('webhook-id'), ts = h.get('webhook-timestamp'), sig = h.get('webhook-signature');
-  if (!id || !ts || !sig) return false;
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.POLAR_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${ts}.${raw}`)));
-  let s = ''; for (const c of mac) s += String.fromCharCode(c);
-  const expect = btoa(s);
-  return sig.split(' ').some(p => { const [v, val] = p.split(','); return v === 'v1' && val === expect; });
+  if (!id || !ts || !sig) return 'headers yo\'q';
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return 'vaqt farqi';
+  const sec = String(env.POLAR_WEBHOOK_SECRET || '').trim();
+  if (!sec) return 'secret yo\'q (POLAR_WEBHOOK_SECRET topilmadi)';
+  const cands = [new TextEncoder().encode(sec)];
+  const stripped = sec.replace(/^whsec_/, '');
+  const d = b64Bytes(stripped); if (d) cands.push(d);
+  const msg = `${id}.${ts}.${raw}`;
+  const given = sig.split(' ').map(p => p.split(',')[1]);
+  for (const k of cands) { const e = await hmacB64(k, msg); if (given.includes(e)) return true; }
+  return 'imzo mos emas (secret uzunligi ' + sec.length + ')';
 }
 
 let fbTok = null, fbExp = 0;
@@ -78,7 +89,8 @@ async function fbToken(env) {
 
 async function webhook(req, env) {
   const raw = await req.text();
-  if (!(await verifySig(env, raw, req.headers))) return new Response('bad signature', { status: 401 });
+  const vs = await verifySig(env, raw, req.headers);
+  if (vs !== true) return new Response('bad signature: ' + vs, { status: 401 });
   const ev = JSON.parse(raw);
   const type = ev.type, d = ev.data || {};
   let sub = null;
