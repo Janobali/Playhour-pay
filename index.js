@@ -93,24 +93,35 @@ async function webhook(req, env) {
   if (vs !== true) return new Response('bad signature: ' + vs, { status: 401 });
   const ev = JSON.parse(raw);
   const type = ev.type, d = ev.data || {};
-  let sub = null;
-  if (type && type.startsWith('subscription.')) sub = d;
-  else if (type === 'order.created' || type === 'order.paid') sub = d.subscription || null;
-  if (!sub) return json({ ok: true, ignored: type });
-  if (type === 'subscription.canceled' || type === 'subscription.revoked') return json({ ok: true, ignored: type });   // muddat o'zi tugaydi
-  if (sub.status !== 'active' && sub.status !== 'trialing') return json({ ok: true, ignored: sub.status });
+  // Faqat bitta to'lovga bitta marta ishlaymiz: order.created (to'langan)
+  if (type !== 'order.created' && type !== 'order.paid') return json({ ok: true, ignored: type });
+  if (!(d.paid === true || d.status === 'paid')) return json({ ok: true, ignored: 'not paid' });
+  if (d.billing_reason !== 'subscription_create' && d.billing_reason !== 'subscription_cycle') return json({ ok: true, ignored: d.billing_reason });
+  const sub = d.subscription || {};
   const meta = Object.assign({}, d.metadata || {}, sub.metadata || {});
   const code = String(meta.club_code || '');
   if (!/^[A-Za-z0-9-]{4,24}$/.test(code)) return json({ ok: true, ignored: 'no club_code' });
-  const end = Date.parse(sub.current_period_end);
-  if (!end) return json({ ok: true, ignored: 'no period end' });
+  const start = Date.parse(sub.current_period_start), end = Date.parse(sub.current_period_end);
+  if (!start || !end || end <= start) return json({ ok: true, ignored: 'no period' });
   const tok = await fbToken(env);
   const base = `${DB}/clubs/${encodeURIComponent(code)}`;
-  const ex = await fetch(base + '/status.json');
-  if (!ex.ok || (await ex.json()) === null) return json({ ok: true, ignored: 'club missing' });
-  // 1 kun ortiqcha beramiz (to'lov kechikishi uchun)
-  const paidUntil = end + 86400000;
-  const w = await fetch(base + '/paidUntil.json?auth=' + encodeURIComponent(tok), { method: 'PUT', body: JSON.stringify(paidUntil) });
-  if (!w.ok) throw new Error('firebase write ' + w.status);
+  const cr = await fetch(base + '.json?shallow=false');
+  const club = cr.ok ? await cr.json() : null;
+  if (!club || !club.status) return json({ ok: true, ignored: 'club missing' });
+  if (club.lastOrder === d.id) return json({ ok: true, ignored: 'duplicate' });   // qayta yuborilgan xabar
+  const now = Date.now();
+  // Qolgan muddat yo'qolmaydi: yangi davr uning ustiga qo'shiladi
+  const prev = typeof club.paidThrough === 'number' ? club.paidThrough : (typeof club.paidUntil === 'number' ? club.paidUntil : 0);
+  const through = Math.max(prev, now) + (end - start);
+  const paidUntil = through + 86400000;   // 1 kun ortiqcha (to'lov kechikishi uchun), keyingi qo'shishda hisobga olinmaydi
+  const tierMax = (TIERS.find(t => t[1] === d.product_id) || [0])[0];
+  // Har maydon alohida yoziladi (Firebase qoidalari maydon bo'yicha). lastOrder eng oxirida: xato bo'lsa Polar qayta yuboradi.
+  const writes = [['paidThrough', through], ['subId', d.subscription_id || sub.id || null], ['paidUntil', paidUntil], ['lastOrder', d.id]];
+  if (tierMax) writes.unshift(['maxTables', tierMax]);
+  for (const [k, v] of writes) {
+    if (v === null) continue;
+    const w = await fetch(`${base}/${k}.json?auth=${encodeURIComponent(tok)}`, { method: 'PUT', body: JSON.stringify(v) });
+    if (!w.ok) throw new Error('firebase write ' + k + ' ' + w.status);
+  }
   return json({ ok: true, code, paidUntil });
 }
