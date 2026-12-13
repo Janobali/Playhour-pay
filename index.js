@@ -1,0 +1,104 @@
+// PlayHour to'lov serveri (Cloudflare Worker)
+// Sirlar (Secrets): POLAR_TOKEN, POLAR_WEBHOOK_SECRET, FB_BOT_EMAIL, FB_BOT_PASSWORD
+// Oddiy o'zgaruvchilar (Variables): POLAR_API (https://sandbox-api.polar.sh yoki https://api.polar.sh)
+const DB = 'https://bilyard-pro-default-rtdb.europe-west1.firebasedatabase.app';
+const FB_KEY = 'AIzaSyCNmmb43jKVwFPBV2nHG01xInXqV1YMkus';
+const ORIGIN = 'https://janobali.github.io';
+const SUCCESS_URL = 'https://janobali.github.io/Bilyard-app/?paid=1';
+// Paketlar: [eng ko'p stol, Polar mahsulot ID]
+const TIERS = [
+  [5, '3b5ad6dd-f267-48d1-af4c-83989131c100'],
+  [10, 'c52035e9-12df-40cd-b128-914f3a6e742e'],
+  [20, '7a5ac988-e931-44b3-b423-8fb3fa092ff7'],
+];
+
+const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', ...cors } });
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    try {
+      if (url.pathname === '/checkout' && req.method === 'POST') return await checkout(req, env);
+      if (url.pathname === '/webhook' && req.method === 'POST') return await webhook(req, env);
+      if (url.pathname === '/') return new Response('PlayHour pay OK');
+    } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
+    return json({ error: 'not found' }, 404);
+  },
+};
+
+async function checkout(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const code = String(b.code || '');
+  if (!/^[A-Za-z0-9-]{4,24}$/.test(code)) return json({ error: 'bad code' }, 400);
+  const r = await fetch(`${DB}/clubs/${encodeURIComponent(code)}.json`);
+  const club = r.ok ? await r.json() : null;
+  if (!club || club.status !== 'active') return json({ error: 'club not found' }, 404);
+  const tables = Object.values(club.tables || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+  const tier = TIERS.find(t => tables <= t[0]);
+  if (!tier) return json({ error: 'too many tables', tables }, 400);
+  const body = { products: [tier[1]], success_url: SUCCESS_URL, metadata: { club_code: code } };
+  if (typeof b.email === 'string' && /^\S+@\S+\.\S+$/.test(b.email)) body.customer_email = b.email;
+  const pr = await fetch(`${env.POLAR_API}/v1/checkouts/`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const pj = await pr.json().catch(() => ({}));
+  if (!pr.ok || !pj.url) return json({ error: 'polar', detail: pj }, 502);
+  return json({ url: pj.url, tables, tier: tier[0] });
+}
+
+// ---- Webhook (Standard Webhooks imzosi) ----
+function b64ToBytes(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+async function verifySig(env, raw, h) {
+  const id = h.get('webhook-id'), ts = h.get('webhook-timestamp'), sig = h.get('webhook-signature');
+  if (!id || !ts || !sig) return false;
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.POLAR_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${ts}.${raw}`)));
+  let s = ''; for (const c of mac) s += String.fromCharCode(c);
+  const expect = btoa(s);
+  return sig.split(' ').some(p => { const [v, val] = p.split(','); return v === 'v1' && val === expect; });
+}
+
+let fbTok = null, fbExp = 0;
+async function fbToken(env) {
+  if (fbTok && Date.now() < fbExp) return fbTok;
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + FB_KEY, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: env.FB_BOT_EMAIL, password: env.FB_BOT_PASSWORD, returnSecureToken: true }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error('firebase login: ' + JSON.stringify(j.error || j));
+  fbTok = j.idToken; fbExp = Date.now() + 50 * 60 * 1000;
+  return fbTok;
+}
+
+async function webhook(req, env) {
+  const raw = await req.text();
+  if (!(await verifySig(env, raw, req.headers))) return new Response('bad signature', { status: 401 });
+  const ev = JSON.parse(raw);
+  const type = ev.type, d = ev.data || {};
+  let sub = null;
+  if (type && type.startsWith('subscription.')) sub = d;
+  else if (type === 'order.created' || type === 'order.paid') sub = d.subscription || null;
+  if (!sub) return json({ ok: true, ignored: type });
+  if (type === 'subscription.canceled' || type === 'subscription.revoked') return json({ ok: true, ignored: type });   // muddat o'zi tugaydi
+  if (sub.status !== 'active' && sub.status !== 'trialing') return json({ ok: true, ignored: sub.status });
+  const meta = Object.assign({}, d.metadata || {}, sub.metadata || {});
+  const code = String(meta.club_code || '');
+  if (!/^[A-Za-z0-9-]{4,24}$/.test(code)) return json({ ok: true, ignored: 'no club_code' });
+  const end = Date.parse(sub.current_period_end);
+  if (!end) return json({ ok: true, ignored: 'no period end' });
+  const tok = await fbToken(env);
+  const base = `${DB}/clubs/${encodeURIComponent(code)}`;
+  const ex = await fetch(base + '/status.json');
+  if (!ex.ok || (await ex.json()) === null) return json({ ok: true, ignored: 'club missing' });
+  // 1 kun ortiqcha beramiz (to'lov kechikishi uchun)
+  const paidUntil = end + 86400000;
+  const w = await fetch(base + '/paidUntil.json?auth=' + encodeURIComponent(tok), { method: 'PUT', body: JSON.stringify(paidUntil) });
+  if (!w.ok) throw new Error('firebase write ' + w.status);
+  return json({ ok: true, code, paidUntil });
+}
