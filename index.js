@@ -5,14 +5,15 @@ const DB = 'https://bilyard-pro-default-rtdb.europe-west1.firebasedatabase.app';
 const FB_KEY = 'AIzaSyCNmmb43jKVwFPBV2nHG01xInXqV1YMkus';
 const ORIGIN = 'https://janobali.github.io';
 const SUCCESS_URL = 'https://janobali.github.io/Bilyard-app/?paid=1';
-// Paketlar: [eng ko'p stol, Polar mahsulot ID]
-const TIERS = [
-  [5, '3b5ad6dd-f267-48d1-af4c-83989131c100'],
-  [10, 'c52035e9-12df-40cd-b128-914f3a6e742e'],
-  [20, '7a5ac988-e931-44b3-b423-8fb3fa092ff7'],
-];
+// Paketlar: [eng ko'p stol, bir oylik narx (sent)]
+const TIER_DEFS = [[5, 599], [10, 1199], [15, 1799], [20, 2399]];
+// Muddatlar: [oy, chegirma %]
+const DURATIONS = [[1, 0], [3, 5], [6, 10], [12, 20]];
+// Eski (sinov) mahsulotlar: faqat maxTables ni aniqlash uchun
+const LEGACY = { '3b5ad6dd-f267-48d1-af4c-83989131c100': 5, 'c52035e9-12df-40cd-b128-914f3a6e742e': 10, '7a5ac988-e931-44b3-b423-8fb3fa092ff7': 20 };
+function planAmount(monthly, months, disc) { const total = monthly * months * (100 - disc) / 100; return months === 1 ? monthly : Math.round(total / 100) * 100 - 1; }
 
-const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', ...cors } });
 
 export default {
@@ -21,6 +22,8 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (url.pathname === '/checkout' && req.method === 'POST') return await checkout(req, env);
+      if (url.pathname === '/plans' && req.method === 'POST') return await plans(req, env);
+      if (url.pathname === '/setup') return await setup(req, env, url);
       if (url.pathname === '/webhook' && req.method === 'POST') return await webhook(req, env);
       if (url.pathname === '/') return new Response('PlayHour pay OK');
     } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
@@ -28,30 +31,91 @@ export default {
   },
 };
 
+async function polar(env, method, path, body) {
+  const r = await fetch(env.POLAR_API + path, { method, headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, j };
+}
+async function listProducts(env) {
+  const out = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await polar(env, 'GET', '/v1/products/?is_archived=false&limit=100&page=' + page);
+    if (!r.ok) throw new Error('polar list ' + r.status);
+    const items = r.j.items || [];
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}
+function findProduct(products, tier, months) {
+  return products.find(p => p.metadata && Number(p.metadata.tier) === tier && Number(p.metadata.months) === months);
+}
+async function clubInfo(code) {
+  if (!/^[A-Za-z0-9-]{4,24}$/.test(code)) return null;
+  const r = await fetch(`${DB}/clubs/${encodeURIComponent(code)}.json`);
+  const club = r.ok ? await r.json() : null;
+  if (!club || club.status !== 'active') return null;
+  const tables = Object.values(club.tables || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+  return { club, tables, tier: (TIER_DEFS.find(t => tables <= t[0]) || [0])[0] };
+}
+
+// Mijozga: shu klub uchun paket va muddatlar (narxlari bilan)
+async function plans(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const ci = await clubInfo(String(b.code || ''));
+  if (!ci) return json({ error: 'club not found' }, 404);
+  if (!ci.tier) return json({ error: 'too many tables', tables: ci.tables }, 400);
+  const products = await listProducts(env);
+  const options = [];
+  for (const [months, disc] of DURATIONS) {
+    const p = findProduct(products, ci.tier, months);
+    const pr = p && (p.prices || [])[0];
+    if (pr && typeof pr.price_amount === 'number') options.push({ months, amount: pr.price_amount, discount: disc });
+  }
+  return json({ tables: ci.tables, tier: ci.tier, options, active: !!ci.club.subId });
+}
+
 async function checkout(req, env) {
   const b = await req.json().catch(() => ({}));
   const code = String(b.code || '');
-  if (!/^[A-Za-z0-9-]{4,24}$/.test(code)) return json({ error: 'bad code' }, 400);
-  const r = await fetch(`${DB}/clubs/${encodeURIComponent(code)}.json`);
-  const club = r.ok ? await r.json() : null;
-  if (!club || club.status !== 'active') return json({ error: 'club not found' }, 404);
-  const tables = Object.values(club.tables || {}).reduce((a, n) => a + (Number(n) || 0), 0);
-  const tier = TIERS.find(t => tables <= t[0]);
-  if (!tier) return json({ error: 'too many tables', tables }, 400);
-  const body = { products: [tier[1]], success_url: SUCCESS_URL, metadata: { club_code: code } };
+  const months = Number(b.months) || 1;
+  const ci = await clubInfo(code);
+  if (!ci) return json({ error: 'club not found' }, 404);
+  if (!ci.tier) return json({ error: 'too many tables', tables: ci.tables }, 400);
+  const prod = findProduct(await listProducts(env), ci.tier, months);
+  if (!prod) return json({ error: 'plan not found', tier: ci.tier, months }, 404);
+  const body = { products: [prod.id], success_url: SUCCESS_URL, metadata: { club_code: code } };
   if (typeof b.email === 'string' && /^\S+@\S+\.\S+$/.test(b.email)) body.customer_email = b.email;
-  const pr = await fetch(`${env.POLAR_API}/v1/checkouts/`, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const pj = await pr.json().catch(() => ({}));
-  if (!pr.ok || !pj.url) return json({ error: 'polar', detail: pj }, 502);
-  return json({ url: pj.url, tables, tier: tier[0] });
+  const pr = await polar(env, 'POST', '/v1/checkouts/', body);
+  if (!pr.ok || !pr.j.url) return json({ error: 'polar', detail: pr.j }, 502);
+  return json({ url: pr.j.url, tables: ci.tables, tier: ci.tier, months });
 }
 
-// ---- Webhook (Standard Webhooks imzosi) ----
-function b64ToBytes(s) { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+// Bir martalik: barcha mahsulotlarni Polar'da yaratadi (yo'q bo'lganlarini). Kalit: SETUP_KEY
+async function setup(req, env, url) {
+  if (!env.SETUP_KEY || url.searchParams.get('key') !== env.SETUP_KEY) return json({ error: 'forbidden' }, 403);
+  const have = await listProducts(env);
+  const report = [];
+  for (const [maxT, monthly] of TIER_DEFS) {
+    const lo = TIER_DEFS[TIER_DEFS.indexOf(TIER_DEFS.find(t => t[0] === maxT)) - 1];
+    const from = lo ? lo[0] + 1 : 1;
+    for (const [months, disc] of DURATIONS) {
+      if (findProduct(have, maxT, months)) { report.push(`bor: ${maxT}/${months}`); continue; }
+      const amount = planAmount(monthly, months, disc);
+      const body = {
+        name: `PlayHour ${from}-${maxT} tables, ${months} mo`,
+        recurring_interval: months === 12 ? 'year' : 'month',
+        recurring_interval_count: months === 12 ? 1 : months,
+        prices: [{ amount_type: 'fixed', price_amount: amount, price_currency: 'usd' }],
+        metadata: { tier: maxT, months },
+      };
+      const r = await polar(env, 'POST', '/v1/products/', body);
+      report.push(r.ok ? `yaratildi: ${maxT}/${months} $${(amount / 100).toFixed(2)}` : `XATO ${maxT}/${months}: ${r.status} ${JSON.stringify(r.j).slice(0, 200)}`);
+    }
+  }
+  return json({ report });
+}
+
 async function hmacB64(keyBytes, msg) {
   const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg)));
@@ -114,7 +178,7 @@ async function webhook(req, env) {
   const prev = typeof club.paidThrough === 'number' ? club.paidThrough : (typeof club.paidUntil === 'number' ? club.paidUntil : 0);
   const through = Math.max(prev, now) + (end - start);
   const paidUntil = through + 86400000;   // 1 kun ortiqcha (to'lov kechikishi uchun), keyingi qo'shishda hisobga olinmaydi
-  const tierMax = (TIERS.find(t => t[1] === d.product_id) || [0])[0];
+  const tierMax = Number((d.product && d.product.metadata && d.product.metadata.tier) || LEGACY[d.product_id] || 0);
   // Har maydon alohida yoziladi (Firebase qoidalari maydon bo'yicha). lastOrder eng oxirida: xato bo'lsa Polar qayta yuboradi.
   const writes = [['paidThrough', through], ['subId', d.subscription_id || sub.id || null], ['paidUntil', paidUntil], ['lastOrder', d.id]];
   if (tierMax) writes.unshift(['maxTables', tierMax]);
