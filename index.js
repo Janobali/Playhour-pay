@@ -6,10 +6,11 @@ const FB_KEY = 'AIzaSyCNmmb43jKVwFPBV2nHG01xInXqV1YMkus';
 const ORIGIN = 'https://janobali.github.io';
 const SUCCESS_URL = 'https://janobali.github.io/Bilyard-app/?paid=1';
 // Paketlar: [eng ko'p stol, bir oylik narx (sent)]
-const TIER_DEFS = [[5, 599], [10, 1199], [15, 1799], [20, 2399]];
+const TIER_DEFS = [[5, 599], [10, 1199], [15, 1799], [20, 2399], [25, 2999], [30, 3599], [35, 4199], [40, 4799], [45, 5399], [50, 5999]];
 // Muddatlar: [oy, chegirma %]
 const DURATIONS = [[1, 0], [3, 5], [6, 10], [12, 20]];
 // Eski (sinov) mahsulotlar: faqat maxTables ni aniqlash uchun
+const TG_BOT_NAME = 'PlayHourSupportBot';
 const LEGACY = { '3b5ad6dd-f267-48d1-af4c-83989131c100': 5, 'c52035e9-12df-40cd-b128-914f3a6e742e': 10, '7a5ac988-e931-44b3-b423-8fb3fa092ff7': 20 };
 function planAmount(monthly, months, disc) { const total = monthly * months * (100 - disc) / 100; return months === 1 ? monthly : Math.round(total / 100) * 100 - 1; }
 
@@ -23,7 +24,11 @@ export default {
     try {
       if (url.pathname === '/checkout' && req.method === 'POST') return await checkout(req, env);
       if (url.pathname === '/plans' && req.method === 'POST') return await plans(req, env);
+      if (url.pathname === '/change' && req.method === 'POST') return await change(req, env);
+      if (url.pathname === '/portal' && req.method === 'POST') return await portal(req, env);
       if (url.pathname === '/setup') return await setup(req, env, url);
+      if (url.pathname === '/tg' && req.method === 'POST') return await tgWebhook(req, env);
+      if (url.pathname === '/tg-setup') return await tgSetup(req, env, url);
       if (url.pathname === '/webhook' && req.method === 'POST') return await webhook(req, env);
       if (url.pathname === '/') return new Response('PlayHour pay OK');
     } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
@@ -72,7 +77,65 @@ async function plans(req, env) {
     const pr = p && (p.prices || [])[0];
     if (pr && typeof pr.price_amount === 'number') options.push({ months, amount: pr.price_amount, discount: disc });
   }
-  return json({ tables: ci.tables, tier: ci.tier, options, active: !!ci.club.subId });
+  let sub = null;
+  if (ci.club.subId) {
+    const sr = await polar(env, 'GET', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId));
+    if (sr.ok && (sr.j.status === 'active' || sr.j.status === 'trialing')) sub = { status: sr.j.status, cancelAtEnd: !!sr.j.cancel_at_period_end, end: Date.parse(sr.j.current_period_end) || null };
+  }
+  return json({ tables: ci.tables, tier: ci.tier, options, sub, maxTables: ci.club.maxTables || null, planMonths: ci.club.planMonths || null });
+}
+
+// Firebase ID token -> uid (klub egasini tekshirish)
+async function authUid(idToken) {
+  if (!idToken) return null;
+  const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + FB_KEY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return (j.users && j.users[0] && j.users[0].localId) || null;
+}
+async function ownerClub(b) {
+  const code = String(b.code || '');
+  const ci = await clubInfo(code);
+  if (!ci) return { err: json({ error: 'club not found' }, 404) };
+  const uid = await authUid(String(b.idToken || ''));
+  if (!uid || !ci.club.owner || ci.club.owner !== uid) return { err: json({ error: 'not owner' }, 403) };
+  return { code, ci };
+}
+// Mavjud obunani yuqoriroq paketga o'tkazish (farqi darhol to'lanadi)
+async function change(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const o = await ownerClub(b);
+  if (o.err) return o.err;
+  const { code, ci } = o;
+  const want = Math.floor(Number(b.tables) || 0);
+  const tier = (TIER_DEFS.find(t => want <= t[0]) || [0])[0];
+  if (!want || !tier) return json({ error: 'too many tables' }, 400);
+  if (!ci.club.subId) return json({ error: 'no subscription' }, 400);
+  const months = Number(ci.club.planMonths) || 1;
+  const prod = findProduct(await listProducts(env), tier, months);
+  if (!prod) return json({ error: 'plan not found' }, 404);
+  const cur = Number(ci.club.maxTables) || 0;
+  if (tier <= cur) return json({ ok: true, tier, unchanged: true });
+  const r = await polar(env, 'PATCH', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId), { product_id: prod.id, proration_behavior: 'invoice' });
+  if (!r.ok) return json({ error: 'polar', status: r.status, detail: r.j }, r.status === 402 ? 402 : 502);
+  const tok = await fbToken(env);
+  const w = await fetch(`${DB}/clubs/${encodeURIComponent(code)}/maxTables.json?auth=${encodeURIComponent(tok)}`, { method: 'PUT', body: JSON.stringify(tier) });
+  if (!w.ok) throw new Error('firebase write maxTables ' + w.status);
+  return json({ ok: true, tier });
+}
+// Mijoz kabineti (karta, bekor qilish): bir martalik havola
+async function portal(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const o = await ownerClub(b);
+  if (o.err) return o.err;
+  const subId = o.ci.club.subId;
+  if (!subId) return json({ error: 'no subscription' }, 400);
+  const sr = await polar(env, 'GET', '/v1/subscriptions/' + encodeURIComponent(subId));
+  if (!sr.ok || !sr.j.customer_id) return json({ error: 'polar' }, 502);
+  const cs = await polar(env, 'POST', '/v1/customer-sessions/', { customer_id: sr.j.customer_id });
+  const link = cs.j && (cs.j.customer_portal_url || cs.j.url);
+  if (!cs.ok || !link) return json({ error: 'polar', detail: cs.j }, 502);
+  return json({ url: link });
 }
 
 async function checkout(req, env) {
@@ -182,10 +245,66 @@ async function webhook(req, env) {
   // Har maydon alohida yoziladi (Firebase qoidalari maydon bo'yicha). lastOrder eng oxirida: xato bo'lsa Polar qayta yuboradi.
   const writes = [['paidThrough', through], ['subId', d.subscription_id || sub.id || null], ['paidUntil', paidUntil], ['lastOrder', d.id]];
   if (tierMax) writes.unshift(['maxTables', tierMax]);
+  const pm = Number(d.product && d.product.metadata && d.product.metadata.months) || 0;
+  if (pm) writes.unshift(['planMonths', pm]);
   for (const [k, v] of writes) {
     if (v === null) continue;
     const w = await fetch(`${base}/${k}.json?auth=${encodeURIComponent(tok)}`, { method: 'PUT', body: JSON.stringify(v) });
     if (!w.ok) throw new Error('firebase write ' + k + ' ' + w.status);
   }
   return json({ ok: true, code, paidUntil });
+}
+
+
+// ---- Telegram bot: mijoz -> bot -> sizga; sizning "Reply" javobingiz -> bot -> mijozga ----
+async function tg(env, method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json().catch(() => ({}));
+}
+const TG_ACK = {
+  uz: "✅ Xabaringiz qabul qilindi. Tez orada javob beramiz.",
+  ru: "✅ Сообщение получено. Скоро ответим.",
+  en: "✅ Message received. We will reply soon.",
+};
+const TG_HELLO = {
+  uz: "Salom! PlayHour yordam xizmati. Savol yoki muammoingizni yozing, tez orada javob beramiz.",
+  ru: "Здравствуйте! Поддержка PlayHour. Напишите вопрос или проблему — мы скоро ответим.",
+  en: "Hello! PlayHour support. Write your question or problem and we will reply soon.",
+};
+async function tgWebhook(req, env) {
+  if (!env.TG_SECRET || req.headers.get('x-telegram-bot-api-secret-token') !== env.TG_SECRET) return new Response('forbidden', { status: 403 });
+  const up = await req.json().catch(() => ({}));
+  const m = up.message;
+  if (!m || !m.chat || m.chat.type !== 'private') return json({ ok: true });
+  const chatId = String(m.chat.id);
+  const admin = String(env.ADMIN_CHAT_ID || '');
+  if (chatId === admin) {
+    // Sizning javobingiz: faqat "Reply" qilingan xabarga
+    const rt = m.reply_to_message && (m.reply_to_message.text || m.reply_to_message.caption);
+    const mm = rt && /#id(\d+)/.exec(rt);
+    if (!mm) { await tg(env, 'sendMessage', { chat_id: chatId, text: "Javob berish uchun mijoz xabariga \"Reply\" (javob) qiling." }); return json({ ok: true }); }
+    await tg(env, 'copyMessage', { chat_id: mm[1], from_chat_id: chatId, message_id: m.message_id });
+    return json({ ok: true });
+  }
+  const lc = String((m.from && m.from.language_code) || 'en').slice(0, 2);
+  const lang = lc === 'uz' || lc === 'ru' ? lc : 'en';
+  const text = typeof m.text === 'string' ? m.text : '';
+  const start = /^\/start(?:\s+(\S+))?/.exec(text);
+  const who = [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' ') + (m.from && m.from.username ? ' @' + m.from.username : '');
+  const club = start && start[1] ? '\nKlub kodi: ' + start[1].slice(0, 30) : '';
+  const head = `👤 ${who || 'Mijoz'}${club}\n#id${chatId}`;
+  if (start) {
+    await tg(env, 'sendMessage', { chat_id: chatId, text: TG_HELLO[lang] });
+    await tg(env, 'sendMessage', { chat_id: admin, text: head + '\n(botni ochdi)' });
+    return json({ ok: true });
+  }
+  if (text) await tg(env, 'sendMessage', { chat_id: admin, text: head + '\n\n' + text.slice(0, 3000) });
+  else { await tg(env, 'sendMessage', { chat_id: admin, text: head + '\n(rasm/fayl quyida)' }); await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: chatId, message_id: m.message_id }); }
+  await tg(env, 'sendMessage', { chat_id: chatId, text: TG_ACK[lang] });
+  return json({ ok: true });
+}
+async function tgSetup(req, env, url) {
+  if (!env.SETUP_KEY || url.searchParams.get('key') !== env.SETUP_KEY) return json({ error: 'forbidden' }, 403);
+  const r = await tg(env, 'setWebhook', { url: url.origin + '/tg', secret_token: env.TG_SECRET, allowed_updates: ['message'] });
+  return json(r);
 }
