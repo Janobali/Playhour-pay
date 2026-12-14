@@ -267,13 +267,55 @@ const TG_ACK = {
   en: "✅ Message received. We will reply soon.",
 };
 const TG_HELLO = {
-  uz: "Salom! PlayHour yordam xizmati. Savol yoki muammoingizni yozing, tez orada javob beramiz.",
-  ru: "Здравствуйте! Поддержка PlayHour. Напишите вопрос или проблему — мы скоро ответим.",
-  en: "Hello! PlayHour support. Write your question or problem and we will reply soon.",
+  uz: "👋 Salom! Bu PlayHour yordam xizmati.\n\nQuyidagi tugmalardan mavzuni tanlang yoki savolingizni shu yerga yozing: operator javob beradi.",
+  ru: "👋 Здравствуйте! Это поддержка PlayHour.\n\nВыберите тему кнопкой ниже или напишите вопрос сюда — оператор ответит.",
+  en: "👋 Hello! This is PlayHour support.\n\nPick a topic below or write your question here — an operator will reply.",
 };
+const TG_MENU = {
+  uz: [['price', "💰 Narxlar"], ['pay', "💳 To'lov qanday qilinadi"], ['pass', "🔑 Parolni tiklash"], ['tables', "🎱 Stol qo'shish / paket"], ['cancel', "❌ Obunani bekor qilish"], ['human', "👤 Operator bilan gaplashish"]],
+  ru: [['price', "💰 Цены"], ['pay', "💳 Как оплатить"], ['pass', "🔑 Восстановить пароль"], ['tables', "🎱 Добавить столы / пакет"], ['cancel', "❌ Отменить подписку"], ['human', "👤 Связаться с оператором"]],
+  en: [['price', "💰 Pricing"], ['pay', "💳 How to pay"], ['pass', "🔑 Reset password"], ['tables', "🎱 Add tables / plan"], ['cancel', "❌ Cancel subscription"], ['human', "👤 Talk to an operator"]],
+};
+const TG_FAQ = {
+  uz: {
+    price: "💰 Narxlar\n\n14 kun BEPUL sinov (karta shart emas).\nKeyin oyiga:\n1–5 stol — $5.99\n6–10 — $11.99\n11–15 — $17.99\n16–20 — $23.99\n21–25 — $29.99\n26–30 — $35.99\n31–35 — $41.99\n36–40 — $47.99\n41–45 — $53.99\n46–50 — $59.99\n\nUzoqroq muddatga chegirma: 3 oy −5%, 6 oy −10%, 1 yil −20%.",
+    pay: "💳 To'lov\n\nIlovada: Sozlamalar → «To'lash». Muddatni (1, 3, 6 yoki 12 oy) tanlang va karta bilan to'lang. Obuna har oy avtomatik yangilanadi, istalgan vaqtda bekor qilish mumkin.",
+    pass: "🔑 Parolni tiklash\n\nKirish ekranida «Parolni unutdim» ni bosing, emailingizni kiriting. Xatdagi havola orqali yangi parol yarating. Xat kelmasa, Spam papkasini tekshiring.",
+    tables: "🎱 Stollar\n\nSozlamalar → stollar soni. Paketingizdan oshib ketsa, ilova paketni yangilashni taklif qiladi, farqi kartangizdan darhol yechiladi.",
+    cancel: "❌ Bekor qilish\n\nSozlamalar → «To'lash» → «Obunani boshqarish» → bekor qilish. To'langan muddat oxirigacha ilova ishlayveradi.",
+    human: "👤 Savolingizni shu yerga yozing (rasm ham yuborishingiz mumkin). Operator imkon qadar tez javob beradi.",
+  },
+  ru: {
+    price: "💰 Цены\n\n14 дней БЕСПЛАТНО (карта не нужна).\nДалее в месяц:\n1–5 столов — $5.99\n6–10 — $11.99\n11–15 — $17.99\n16–20 — $23.99\n21–25 — $29.99\n26–30 — $35.99\n31–35 — $41.99\n36–40 — $47.99\n41–45 — $53.99\n46–50 — $59.99\n\nСкидки: 3 мес −5%, 6 мес −10%, 1 год −20%.",
+    pay: "💳 Оплата\n\nВ приложении: Настройки → «Оплатить». Выберите срок (1, 3, 6 или 12 мес.) и оплатите картой. Подписка продлевается автоматически каждый месяц, отменить можно в любой момент.",
+    pass: "🔑 Восстановление пароля\n\nНа экране входа нажмите «Забыли пароль», введите email и создайте новый пароль по ссылке из письма. Если письма нет, проверьте папку «Спам».",
+    tables: "🎱 Столы\n\nНастройки → количество столов. Если превысите пакет, приложение предложит обновить пакет — разница спишется с карты сразу.",
+    cancel: "❌ Отмена\n\nНастройки → «Оплатить» → «Управление подпиской» → отмена. Приложение работает до конца оплаченного срока.",
+    human: "👤 Напишите вопрос сюда (можно прислать фото). Оператор ответит как можно скорее.",
+  },
+  en: {
+    price: "💰 Pricing\n\n14 days FREE trial (no card needed).\nThen per month:\n1–5 tables — $5.99\n6–10 — $11.99\n11–15 — $17.99\n16–20 — $23.99\n21–25 — $29.99\n26–30 — $35.99\n31–35 — $41.99\n36–40 — $47.99\n41–45 — $53.99\n46–50 — $59.99\n\nDiscounts: 3 months −5%, 6 months −10%, 1 year −20%.",
+    pay: "💳 Payment\n\nIn the app: Settings → «Pay». Choose a term (1, 3, 6 or 12 months) and pay by card. The subscription renews automatically each month; cancel any time.",
+    pass: "🔑 Reset password\n\nOn the sign-in screen tap «Forgot password», enter your email and create a new password via the link in the email. If it doesn't arrive, check Spam.",
+    tables: "🎱 Tables\n\nSettings → number of tables. If you exceed your plan, the app offers an upgrade and the difference is charged to your card right away.",
+    cancel: "❌ Cancel\n\nSettings → «Pay» → «Manage subscription» → cancel. The app keeps working until the end of the paid period.",
+    human: "👤 Write your question here (photos are fine). An operator will reply as soon as possible.",
+  },
+};
+function tgLang(from) { const lc = String((from && from.language_code) || 'en').slice(0, 2); return lc === 'uz' || lc === 'ru' ? lc : 'en'; }
+function tgKeyboard(lang) { return { inline_keyboard: TG_MENU[lang].map(([k, t]) => [{ text: t, callback_data: 'faq:' + k }]) }; }
 async function tgWebhook(req, env) {
   if (!env.TG_SECRET || req.headers.get('x-telegram-bot-api-secret-token') !== env.TG_SECRET) return new Response('forbidden', { status: 403 });
   const up = await req.json().catch(() => ({}));
+  if (up.callback_query) {
+    const cq = up.callback_query;
+    const lang = tgLang(cq.from);
+    const key = String(cq.data || '').replace(/^faq:/, '');
+    const text = (TG_FAQ[lang] || TG_FAQ.en)[key];
+    await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id });
+    if (text && cq.message && cq.message.chat) await tg(env, 'sendMessage', { chat_id: cq.message.chat.id, text, reply_markup: key === 'human' ? undefined : tgKeyboard(lang) });
+    return json({ ok: true });
+  }
   const m = up.message;
   if (!m || !m.chat || m.chat.type !== 'private') return json({ ok: true });
   const chatId = String(m.chat.id);
@@ -286,15 +328,15 @@ async function tgWebhook(req, env) {
     await tg(env, 'copyMessage', { chat_id: mm[1], from_chat_id: chatId, message_id: m.message_id });
     return json({ ok: true });
   }
-  const lc = String((m.from && m.from.language_code) || 'en').slice(0, 2);
-  const lang = lc === 'uz' || lc === 'ru' ? lc : 'en';
+  const lang = tgLang(m.from);
   const text = typeof m.text === 'string' ? m.text : '';
   const start = /^\/start(?:\s+(\S+))?/.exec(text);
   const who = [m.from && m.from.first_name, m.from && m.from.last_name].filter(Boolean).join(' ') + (m.from && m.from.username ? ' @' + m.from.username : '');
   const club = start && start[1] ? '\nKlub kodi: ' + start[1].slice(0, 30) : '';
   const head = `👤 ${who || 'Mijoz'}${club}\n#id${chatId}`;
+  if (/^\/(help|menu)\b/.test(text)) { await tg(env, 'sendMessage', { chat_id: chatId, text: TG_HELLO[lang], reply_markup: tgKeyboard(lang) }); return json({ ok: true }); }
   if (start) {
-    await tg(env, 'sendMessage', { chat_id: chatId, text: TG_HELLO[lang] });
+    await tg(env, 'sendMessage', { chat_id: chatId, text: TG_HELLO[lang], reply_markup: tgKeyboard(lang) });
     await tg(env, 'sendMessage', { chat_id: admin, text: head + '\n(botni ochdi)' });
     return json({ ok: true });
   }
@@ -305,6 +347,20 @@ async function tgWebhook(req, env) {
 }
 async function tgSetup(req, env, url) {
   if (!env.SETUP_KEY || url.searchParams.get('key') !== env.SETUP_KEY) return json({ error: 'forbidden' }, 403);
-  const r = await tg(env, 'setWebhook', { url: url.origin + '/tg', secret_token: env.TG_SECRET, allowed_updates: ['message'] });
-  return json(r);
+  const out = {};
+  out.webhook = await tg(env, 'setWebhook', { url: url.origin + '/tg', secret_token: env.TG_SECRET, allowed_updates: ['message', 'callback_query'] });
+  const D = {
+    '': ["PlayHour yordam xizmati: bilyard, PlayStation va o'yin klublari uchun taymer va hisob-kitob ilovasi. Savolingizni yozing, tez orada javob beramiz.", 'PlayHour support', 'Support for the PlayHour club timer & billing app. Write your question and we will reply soon.'],
+    uz: ["PlayHour yordam xizmati: bilyard, PlayStation va o'yin klublari uchun taymer va hisob-kitob ilovasi. Savolingizni yozing, tez orada javob beramiz.", "PlayHour yordam xizmati", ''],
+    ru: ["Поддержка PlayHour: приложение-таймер и учёт для бильярдных, PlayStation и игровых клубов. Напишите вопрос — скоро ответим.", "Поддержка PlayHour", ''],
+  };
+  for (const [lc, v] of Object.entries(D)) {
+    const base = lc ? { language_code: lc } : {};
+    const desc = lc === '' ? v[2] : v[0];
+    out['desc' + lc] = (await tg(env, 'setMyDescription', { ...base, description: desc })).ok;
+    out['short' + lc] = (await tg(env, 'setMyShortDescription', { ...base, short_description: lc === '' ? v[1] : v[1] })).ok;
+  }
+  const cmds = { '': [['start', 'Start / Menu'], ['help', 'Help']], uz: [['start', 'Boshlash / Menyu'], ['help', 'Yordam']], ru: [['start', 'Начать / Меню'], ['help', 'Помощь']] };
+  for (const [lc, c] of Object.entries(cmds)) out['cmd' + lc] = (await tg(env, 'setMyCommands', { ...(lc ? { language_code: lc } : {}), commands: c.map(([command, description]) => ({ command, description })) })).ok;
+  return json(out);
 }
