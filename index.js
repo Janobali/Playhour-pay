@@ -10,6 +10,8 @@ const TIER_DEFS = [[5, 599], [10, 1199], [15, 1799], [20, 2399], [25, 2999], [30
 // Muddatlar: [oy, chegirma %]
 const DURATIONS = [[1, 0], [3, 5], [6, 10], [12, 20]];
 // Eski (sinov) mahsulotlar: faqat maxTables ni aniqlash uchun
+// Haqiqiy Polar. (Sinov uchun: 'https://sandbox-api.polar.sh', lekin token ham sandbox tokeni bo'lishi kerak.)
+const POLAR_BASE = 'https://api.polar.sh';
 const TG_BOT_NAME = 'PlayHourSupportBot';
 const LEGACY = { '3b5ad6dd-f267-48d1-af4c-83989131c100': 5, 'c52035e9-12df-40cd-b128-914f3a6e742e': 10, '7a5ac988-e931-44b3-b423-8fb3fa092ff7': 20 };
 function planAmount(monthly, months, disc) { const total = monthly * months * (100 - disc) / 100; return months === 1 ? monthly : Math.round(total / 100) * 100 - 1; }
@@ -38,7 +40,7 @@ export default {
 };
 
 async function polar(env, method, path, body) {
-  const r = await fetch(env.POLAR_API + path, { method, headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(POLAR_BASE + path, { method, headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, j };
 }
