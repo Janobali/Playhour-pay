@@ -23,7 +23,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (url.pathname === '/checkout' && req.method === 'POST') return await checkout(req, env);
-      if (url.pathname === '/plans' && req.method === 'POST') return await plans(req, env);
+      if (url.pathname === '/plans' && (req.method === 'POST' || (req.method === 'GET' && url.searchParams.get('code')))) return await plans(req, env, url);
       if (url.pathname === '/change' && req.method === 'POST') return await change(req, env);
       if (url.pathname === '/portal' && req.method === 'POST') return await portal(req, env);
       if (url.pathname === '/setup') return await setup(req, env, url);
@@ -65,8 +65,8 @@ async function clubInfo(code) {
 }
 
 // Mijozga: shu klub uchun paket va muddatlar (narxlari bilan)
-async function plans(req, env) {
-  const b = await req.json().catch(() => ({}));
+async function plans(req, env, url) {
+  const b = req.method === 'GET' ? { code: url.searchParams.get('code') } : await req.json().catch(() => ({}));
   const ci = await clubInfo(String(b.code || ''));
   if (!ci) return json({ error: 'club not found' }, 404);
   if (!ci.tier) return json({ error: 'too many tables', tables: ci.tables }, 400);
@@ -77,12 +77,13 @@ async function plans(req, env) {
     const pr = p && (p.prices || [])[0];
     if (pr && typeof pr.price_amount === 'number') options.push({ months, amount: pr.price_amount, discount: disc });
   }
-  let sub = null;
+  let sub = null, subDebug = ci.club.subId ? 'subId bor' : 'klubda subId yoq (webhook yozmagan)';
   if (ci.club.subId) {
     const sr = await polar(env, 'GET', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId));
+    subDebug = sr.ok ? 'polar ' + sr.j.status : 'polar xato ' + sr.status + ' ' + JSON.stringify(sr.j).slice(0, 160);
     if (sr.ok && (sr.j.status === 'active' || sr.j.status === 'trialing')) sub = { status: sr.j.status, cancelAtEnd: !!sr.j.cancel_at_period_end, end: Date.parse(sr.j.current_period_end) || null };
   }
-  return json({ tables: ci.tables, tier: ci.tier, options, sub, maxTables: ci.club.maxTables || null, planMonths: ci.club.planMonths || null });
+  return json({ tables: ci.tables, tier: ci.tier, options, sub, maxTables: ci.club.maxTables || null, planMonths: ci.club.planMonths || null, subDebug });
 }
 
 // Firebase ID token -> uid (klub egasini tekshirish)
@@ -240,7 +241,7 @@ async function webhook(req, env) {
   // Qolgan muddat yo'qolmaydi: yangi davr uning ustiga qo'shiladi
   const prev = typeof club.paidThrough === 'number' ? club.paidThrough : (typeof club.paidUntil === 'number' ? club.paidUntil : 0);
   const through = Math.max(prev, now) + (end - start);
-  const paidUntil = through + 86400000;   // 1 kun ortiqcha (to'lov kechikishi uchun), keyingi qo'shishda hisobga olinmaydi
+  const paidUntil = through;
   const tierMax = Number((d.product && d.product.metadata && d.product.metadata.tier) || LEGACY[d.product_id] || 0);
   // Har maydon alohida yoziladi (Firebase qoidalari maydon bo'yicha). lastOrder eng oxirida: xato bo'lsa Polar qayta yuboradi.
   const writes = [['paidThrough', through], ['subId', d.subscription_id || sub.id || null], ['paidUntil', paidUntil], ['lastOrder', d.id]];
