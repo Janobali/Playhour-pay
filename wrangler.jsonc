@@ -2,5 +2,5 @@
   "name": "playhour-pay",
   "main": "index.js",
   "compatibility_date": "2026-01-01",
-  "vars": { "POLAR_API": "https://sandbox-api.polar.sh" }
+  "vars": { "POLAR_API": "https://api.polar.sh" }
 }
