@@ -26,6 +26,7 @@ export default {
       if (url.pathname === '/plans' && (req.method === 'POST' || (req.method === 'GET' && url.searchParams.get('code')))) return await plans(req, env, url);
       if (url.pathname === '/change' && req.method === 'POST') return await change(req, env);
       if (url.pathname === '/portal' && req.method === 'POST') return await portal(req, env);
+      if (url.pathname === '/switch' && req.method === 'POST') return await switchTerm(req, env);
       if (url.pathname === '/setup') return await setup(req, env, url);
       if (url.pathname === '/tg' && req.method === 'POST') return await tgWebhook(req, env);
       if (url.pathname === '/tg-setup') return await tgSetup(req, env, url);
@@ -70,20 +71,23 @@ async function plans(req, env, url) {
   const ci = await clubInfo(String(b.code || ''));
   if (!ci) return json({ error: 'club not found' }, 404);
   if (!ci.tier) return json({ error: 'too many tables', tables: ci.tables }, 400);
-  const products = await listProducts(env);
-  const options = [];
-  for (const [months, disc] of DURATIONS) {
-    const p = findProduct(products, ci.tier, months);
-    const pr = p && (p.prices || [])[0];
-    if (pr && typeof pr.price_amount === 'number') options.push({ months, amount: pr.price_amount, discount: disc });
-  }
   let sub = null, subDebug = ci.club.subId ? 'subId bor' : 'klubda subId yoq (webhook yozmagan)';
   if (ci.club.subId) {
     const sr = await polar(env, 'GET', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId));
     subDebug = sr.ok ? 'polar ' + sr.j.status : 'polar xato ' + sr.status + ' ' + JSON.stringify(sr.j).slice(0, 160);
     if (sr.ok && (sr.j.status === 'active' || sr.j.status === 'trialing')) sub = { status: sr.j.status, cancelAtEnd: !!sr.j.cancel_at_period_end, end: Date.parse(sr.j.current_period_end) || null };
   }
-  return json({ tables: ci.tables, tier: ci.tier, options, sub, maxTables: ci.club.maxTables || null, planMonths: ci.club.planMonths || null, subDebug });
+  // Faol obunada: paket hozirgi maxTables va stollar sonidan kattasiga qarab; aks holda faqat stollar soniga qarab
+  const need = sub ? Math.max(ci.tables, Number(ci.club.maxTables) || 0) : ci.tables;
+  const tier = (TIER_DEFS.find(t => need <= t[0]) || [0])[0];
+  const products = await listProducts(env);
+  const options = [];
+  for (const [months, disc] of DURATIONS) {
+    const p = findProduct(products, tier, months);
+    const pr = p && (p.prices || [])[0];
+    if (pr && typeof pr.price_amount === 'number') options.push({ months, amount: pr.price_amount, discount: disc });
+  }
+  return json({ tables: ci.tables, tier, options, sub, maxTables: ci.club.maxTables || null, planMonths: ci.club.planMonths || null, subDebug });
 }
 
 // Firebase ID token -> uid (klub egasini tekshirish)
@@ -139,6 +143,15 @@ async function portal(req, env) {
   return json({ url: link });
 }
 
+async function makeCheckout(env, code, ci, months, email) {
+  const prod = findProduct(await listProducts(env), ci.tier, months);
+  if (!prod) return { err: json({ error: 'plan not found', tier: ci.tier, months }, 404) };
+  const body = { products: [prod.id], success_url: SUCCESS_URL, metadata: { club_code: code } };
+  if (typeof email === 'string' && /^\S+@\S+\.\S+$/.test(email)) body.customer_email = email;
+  const pr = await polar(env, 'POST', '/v1/checkouts/', body);
+  if (!pr.ok || !pr.j.url) return { err: json({ error: 'polar', detail: pr.j }, 502) };
+  return { url: pr.j.url };
+}
 async function checkout(req, env) {
   const b = await req.json().catch(() => ({}));
   const code = String(b.code || '');
@@ -146,13 +159,35 @@ async function checkout(req, env) {
   const ci = await clubInfo(code);
   if (!ci) return json({ error: 'club not found' }, 404);
   if (!ci.tier) return json({ error: 'too many tables', tables: ci.tables }, 400);
-  const prod = findProduct(await listProducts(env), ci.tier, months);
-  if (!prod) return json({ error: 'plan not found', tier: ci.tier, months }, 404);
-  const body = { products: [prod.id], success_url: SUCCESS_URL, metadata: { club_code: code } };
-  if (typeof b.email === 'string' && /^\S+@\S+\.\S+$/.test(b.email)) body.customer_email = b.email;
-  const pr = await polar(env, 'POST', '/v1/checkouts/', body);
-  if (!pr.ok || !pr.j.url) return json({ error: 'polar', detail: pr.j }, 502);
-  return json({ url: pr.j.url, tables: ci.tables, tier: ci.tier, months });
+  const r = await makeCheckout(env, code, ci, months, b.email);
+  if (r.err) return r.err;
+  return json({ url: r.url, tables: ci.tables, tier: ci.tier, months });
+}
+// Faol obunani to'xtatib, uzoqroq muddat uchun yangi to'lov sahifasi. Qolgan kunlar saqlanadi (paidThrough ustiga qo'shiladi).
+async function switchTerm(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const o = await ownerClub(b);
+  if (o.err) return o.err;
+  const { code, ci } = o;
+  const months = Number(b.months) || 0;
+  if (![1, 3, 6, 12].includes(months)) return json({ error: 'bad months' }, 400);
+  // paket: hozirgi maxTables va haqiqiy stollar sonidan kattasi
+  const need = Math.max(ci.tables, Number(ci.club.maxTables) || 0);
+  const tier = (TIER_DEFS.find(t => need <= t[0]) || [0])[0];
+  if (!tier) return json({ error: 'too many tables' }, 400);
+  const ci2 = Object.assign({}, ci, { tier });
+  const prod = findProduct(await listProducts(env), tier, months);
+  if (!prod) return json({ error: 'plan not found' }, 404);
+  if (ci.club.subId) {
+    const sr = await polar(env, 'GET', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId));
+    if (sr.ok && (sr.j.status === 'active' || sr.j.status === 'trialing')) {
+      const rv = await polar(env, 'DELETE', '/v1/subscriptions/' + encodeURIComponent(ci.club.subId));
+      if (!rv.ok) return json({ error: 'polar revoke', status: rv.status, detail: rv.j }, 502);
+    }
+  }
+  const r = await makeCheckout(env, code, ci2, months, b.email);
+  if (r.err) return r.err;
+  return json({ url: r.url, tier, months });
 }
 
 // Bir martalik: barcha mahsulotlarni Polar'da yaratadi (yo'q bo'lganlarini). Kalit: SETUP_KEY
