@@ -40,7 +40,7 @@ export default {
 };
 
 async function polar(env, method, path, body) {
-  const r = await fetch(POLAR_BASE + path, { method, headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(POLAR_BASE + path, { method, headers: { Authorization: 'Bearer ' + env.POLAR_TOKEN, 'Content-Type': 'application/json', 'Polar-Version': '2026-10' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, j };
 }
