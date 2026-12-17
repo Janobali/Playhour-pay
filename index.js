@@ -282,7 +282,7 @@ async function webhook(req, env) {
   const tierMax = Number((d.product && d.product.metadata && d.product.metadata.tier) || LEGACY[d.product_id] || 0);
   // Har maydon alohida yoziladi (Firebase qoidalari maydon bo'yicha). lastOrder eng oxirida: xato bo'lsa Polar qayta yuboradi.
   const writes = [['paidThrough', through], ['subId', d.subscription_id || sub.id || null], ['paidUntil', paidUntil], ['lastOrder', d.id]];
-  if (tierMax) writes.unshift(['maxTables', tierMax]);
+  if (tierMax) writes.unshift(['maxTables', Math.max(tierMax, Number(club.maxTables) || 0)]);   // admin bergan kattaroq limit saqlanadi
   const pm = Number(d.product && d.product.metadata && d.product.metadata.months) || 0;
   if (pm) writes.unshift(['planMonths', pm]);
   for (const [k, v] of writes) {
